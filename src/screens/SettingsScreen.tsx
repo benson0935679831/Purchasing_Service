@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../db';
+import { exportBackup, importBackup } from '../utils';
+import { Icon, TopBar, useToast } from '../components/ui';
+
+function isStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+}
+
+export function SettingsScreen() {
+  const toast = useToast();
+  const counts = useLiveQuery(async () => ({ trips: await db.trips.count(), items: await db.items.count(), people: await db.people.count() }), []);
+  const people = useLiveQuery(() => db.people.orderBy('name').toArray(), []);
+  const [usage, setUsage] = useState<string>('');
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const est = await navigator.storage?.estimate?.();
+        if (est?.usage != null) setUsage((est.usage / 1024 / 1024).toFixed(1) + ' MB');
+        setPersisted((await navigator.storage?.persisted?.()) ?? null);
+      } catch {
+        /* ignore */
+      }
+    })();
+  }, [counts]);
+
+  const doExport = async () => {
+    const r = await exportBackup();
+    if (r === 'downloaded') toast('備份檔已下載');
+    if (r === 'shared') toast('備份檔已分享');
+  };
+
+  const doImport = async () => {
+    if (!pendingFile) return;
+    try {
+      const r = await importBackup(pendingFile);
+      toast(`已還原 ${r.trips} 趟行程、${r.items} 個項目`);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setPendingFile(null);
+    }
+  };
+
+  const renamePerson = async (id: number, oldName: string) => {
+    const n = window.prompt('修改名字', oldName);
+    if (n && n.trim() && n.trim() !== oldName) await db.people.update(id, { name: n.trim() });
+  };
+
+  const removePerson = async (id: number, name: string) => {
+    const used = await db.items.where('personId').equals(id).count();
+    if (used > 0) return toast(`${name}還有 ${used} 個代購項目，無法刪除`);
+    await db.people.delete(id);
+    toast(`已刪除 ${name}`);
+  };
+
+  return (
+    <div className="screen">
+      <TopBar
+        title="設定與備份"
+        left={
+          <a className="icon-btn plain" href="#/" aria-label="返回行程列表">
+            <Icon name="back" size={22} />
+          </a>
+        }
+      />
+      <div className="summary">
+        {!isStandalone() ? (
+          <div className="card notice">
+            <p className="t15 w500">先把它加到主畫面</p>
+            {isIOS ? (
+              <p className="t13 muted">用 Safari 開啟，按下方「分享」按鈕 → 「加入主畫面」。之後請從主畫面圖示開啟，資料才會穩定保存，也能離線使用。</p>
+            ) : (
+              <p className="t13 muted">在 Chrome 右上角選單選「安裝應用程式」或「加到主畫面」。之後從主畫面圖示開啟即可離線使用。</p>
+            )}
+          </div>
+        ) : null}
+
+        <div className="card stack10">
+          <p className="t15 w500">備份資料</p>
+          <p className="t13 muted">
+            所有資料只存在這支手機上。換手機、或不小心刪掉主畫面圖示時，資料會一起消失，出國前後建議各備份一次，存到雲端硬碟或傳給自己。
+          </p>
+          <p className="t13 muted">
+            目前：{counts?.trips ?? 0} 趟行程 · {counts?.items ?? 0} 個項目 · {counts?.people ?? 0} 位需求人{usage ? ` · 約 ${usage}` : ''}
+            {persisted === true ? ' · 已設為持久保存' : ''}
+          </p>
+          <button className="btn btn-primary" onClick={doExport}>
+            匯出備份檔
+          </button>
+          <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}>
+            從備份檔還原
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) setPendingFile(f);
+              e.target.value = '';
+            }}
+          />
+          {pendingFile ? (
+            <div className="confirm-box">
+              <p className="t13">還原會用「{pendingFile.name}」取代這支手機上目前所有資料，確定嗎？</p>
+              <div className="btn-row">
+                <button className="btn btn-ghost" onClick={() => setPendingFile(null)}>
+                  取消
+                </button>
+                <button className="btn btn-danger grow2" onClick={doImport}>
+                  確定還原
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="card stack10">
+          <p className="t15 w500">需求人</p>
+          {people && people.length > 0 ? (
+            people.map((p) => (
+              <div key={p.id} className="row center gap8">
+                <span className="grow t15">{p.name}</span>
+                <button className="icon-btn plain" aria-label={`修改 ${p.name}`} onClick={() => renamePerson(p.id, p.name)}>
+                  <Icon name="edit" size={18} stroke={2} />
+                </button>
+                <button className="icon-btn plain" aria-label={`刪除 ${p.name}`} onClick={() => removePerson(p.id, p.name)}>
+                  <Icon name="trash" size={18} stroke={2} />
+                </button>
+              </div>
+            ))
+          ) : (
+            <p className="t13 muted">新增代購時就能順手建立需求人。</p>
+          )}
+        </div>
+
+        <p className="t12 muted center-text">代購小幫手 · 純離線版 · 資料不會上傳</p>
+      </div>
+    </div>
+  );
+}
