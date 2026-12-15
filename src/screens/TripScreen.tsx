@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, type Item } from '../db';
-import { dateRange, fmt, itemTwd, priceLabel } from '../utils';
-import { Icon, ImageViewer, Thumb, TopBar } from '../components/ui';
+import { db, deleteItem, type Item } from '../db';
+import { dateRange, fmt, itemTwd, totalLabel, unitLabel } from '../utils';
+import { Icon, ImageViewer, Thumb, TopBar, useToast } from '../components/ui';
+import { SwipeRow } from '../components/SwipeRow';
 import { PriceSheet } from './PriceSheet';
 import { TripFormSheet } from './TripForm';
 
 type Filter = 'all' | 'todo' | 'done';
 
 export function TripScreen({ tripId }: { tripId: number }) {
+  const toast = useToast();
   const trip = useLiveQuery(async () => (await db.trips.get(tripId)) ?? null, [tripId]);
   const items = useLiveQuery(() => db.items.where('tripId').equals(tripId).sortBy('createdAt'), [tripId]);
   const people = useLiveQuery(() => db.people.toArray(), []);
@@ -16,6 +18,7 @@ export function TripScreen({ tripId }: { tripId: number }) {
   const [personFilter, setPersonFilter] = useState<number | null>(null);
   const [priceFor, setPriceFor] = useState<Item | null>(null);
   const [viewImage, setViewImage] = useState<number | null>(null);
+  const [swipedId, setSwipedId] = useState<number | null>(null);
   const [editTrip, setEditTrip] = useState(false);
 
   if (trip === undefined || !items || !people) return <div className="screen" />;
@@ -37,6 +40,12 @@ export function TripScreen({ tripId }: { tripId: number }) {
     (i) => (filter === 'all' || (filter === 'done' ? i.done : !i.done)) && (personFilter == null || i.personId === personFilter)
   );
   const nameOf = (id: number) => people.find((p) => p.id === id)?.name ?? '（未指定）';
+
+  const remove = async (item: Item) => {
+    await deleteItem(item);
+    setSwipedId(null);
+    toast(`已刪除：${item.name}`);
+  };
 
   const tabs: [Filter, string, number][] = [
     ['all', '全部', items.length],
@@ -105,7 +114,14 @@ export function TripScreen({ tripId }: { tripId: number }) {
 
       <div className="list">
         {visible.map((item) => (
-          <div key={item.id} className="card item-card">
+          <SwipeRow
+            key={item.id}
+            className="card item-card"
+            open={swipedId === item.id}
+            onOpenChange={(open) => setSwipedId(open ? item.id : null)}
+            onDelete={() => remove(item)}
+            deleteLabel={`刪除 ${item.name}`}
+          >
             <Thumb imageId={item.imageId} name={item.name} seed={item.personId} onClick={() => setViewImage(item.imageId)} />
             <a className="grow minw0 item-main" href={`#/trip/${trip.id}/item/${item.id}`} aria-label={`編輯 ${item.name}`}>
               <p className="t15 w500 ellipsis">{item.name}</p>
@@ -120,14 +136,15 @@ export function TripScreen({ tripId }: { tripId: number }) {
                 <span className="done-label">
                   <Icon name="check" size={14} stroke={2.6} /> 已買
                 </span>
-                <span className="t15 w700">{priceLabel(item, trip)}</span>
+                <span className="t15 w700">{totalLabel(item, trip)}</span>
+                <span className="t12 muted">{unitLabel(item, trip)}</span>
               </button>
             ) : (
               <button className="btn-outline" onClick={() => setPriceFor(item)}>
                 買到了
               </button>
             )}
-          </div>
+          </SwipeRow>
         ))}
         {items.length === 0 ? (
           <div className="empty-inline">

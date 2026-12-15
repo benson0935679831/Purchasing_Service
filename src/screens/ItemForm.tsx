@@ -130,7 +130,7 @@ export function ItemFormScreen({ tripId, itemId }: { tripId: number; itemId: num
             ...data,
             tripId,
             done: false,
-            price: null,
+            unitPrice: null,
             priceCurrency: 'LOCAL',
             boughtAt: null,
             createdAt: Date.now()

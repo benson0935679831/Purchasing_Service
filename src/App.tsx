@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { startAutoBackup } from './backup';
 import { requestPersistence } from './db';
 import { ToastProvider, useHashRoute } from './components/ui';
 import { TripsScreen } from './screens/TripsScreen';
@@ -26,6 +27,7 @@ function Router() {
 export default function App() {
   useEffect(() => {
     requestPersistence();
+    return startAutoBackup();
   }, []);
   return (
     <ToastProvider>

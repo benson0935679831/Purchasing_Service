@@ -1,4 +1,4 @@
-import { db, type Item, type Person, type Trip } from './db';
+import { type Item, type Payment, type Person, type Trip } from './db';
 
 export interface CurrencyDef {
   code: string;
@@ -37,16 +37,27 @@ export function parseAmount(s: string): number {
   return Number.isFinite(v) ? v : NaN;
 }
 
-export function itemTwd(item: Item, trip: Trip): number {
-  if (!item.done || item.price == null) return 0;
-  return item.priceCurrency === 'TWD' ? item.price : item.price * trip.rate;
+/** 總價（單價 × 數量），以記錄時的幣別計 */
+export function itemTotal(item: Item): number {
+  return (item.unitPrice ?? 0) * item.qty;
 }
 
-export function priceLabel(item: Item, trip: Trip): string {
-  if (item.price == null) return '';
-  if (item.priceCurrency === 'TWD') return 'NT$ ' + fmt(item.price);
-  const c = currencyOf(trip.currency);
-  return c.symbol + fmt(item.price, 2);
+export function itemTwd(item: Item, trip: Trip): number {
+  if (!item.done) return 0;
+  return item.priceCurrency === 'TWD' ? itemTotal(item) : itemTotal(item) * trip.rate;
+}
+
+export function totalLabel(item: Item, trip: Trip): string {
+  if (item.unitPrice == null) return '';
+  if (item.priceCurrency === 'TWD') return 'NT$ ' + fmt(itemTotal(item));
+  return currencyOf(trip.currency).symbol + fmt(itemTotal(item), 2);
+}
+
+/** 例如「單價 ¥500 ×2」 */
+export function unitLabel(item: Item, trip: Trip): string {
+  if (item.unitPrice == null) return '';
+  const symbol = item.priceCurrency === 'TWD' ? 'NT$ ' : currencyOf(trip.currency).symbol;
+  return `單價 ${symbol}${fmt(item.unitPrice, 2)} ×${item.qty}`;
 }
 
 export function shortDate(d: string): string {
@@ -60,6 +71,13 @@ export function dateRange(trip: Trip): string {
   const y = trip.startDate.slice(0, 4);
   const endShort = trip.endDate ? shortDate(trip.endDate) : '';
   return `${y}/${shortDate(trip.startDate)}${endShort ? ' – ' + endShort : ''}`;
+}
+
+/** 時間戳記轉成 2026/1/5 09:30 */
+export function dateTime(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 export function daysUntil(d: string): number {
@@ -156,6 +174,8 @@ export interface PersonSummary {
   localTotal: number; // 以當地幣計價的已買合計
   twdDirect: number; // 直接以台幣計價的已買合計
   twdTotal: number; // 換算後應收台幣
+  payment: Payment | null;
+  due: number; // 還差多少台幣；負數 = 多付
 }
 
 export function summarize(trip: Trip, items: Item[], people: Person[]): PersonSummary[] {
@@ -172,117 +192,43 @@ export function summarize(trip: Trip, items: Item[], people: Person[]): PersonSu
     let twdDirect = 0;
     let boughtCount = 0;
     for (const it of list) {
-      if (!it.done || it.price == null) continue;
+      if (!it.done || it.unitPrice == null) continue;
       boughtCount++;
-      if (it.priceCurrency === 'TWD') twdDirect += it.price;
-      else localTotal += it.price;
+      if (it.priceCurrency === 'TWD') twdDirect += itemTotal(it);
+      else localTotal += itemTotal(it);
     }
+    const twdTotal = Math.round(localTotal * trip.rate + twdDirect);
+    const payment = trip.payments?.[pid] ?? null;
     result.push({
       person,
       items: list,
       boughtCount,
       localTotal,
       twdDirect,
-      twdTotal: Math.round(localTotal * trip.rate + twdDirect)
+      twdTotal,
+      payment,
+      due: twdTotal - (payment?.amount ?? 0)
     });
   }
   result.sort((a, b) => b.twdTotal - a.twdTotal || a.person.name.localeCompare(b.person.name));
   return result;
 }
 
+export function dueLabel(due: number): string {
+  return due > 0 ? `還差 NT$ ${fmt(due)}` : `多付 NT$ ${fmt(-due)}`;
+}
+
 export function personText(trip: Trip, s: PersonSummary): string {
   const c = currencyOf(trip.currency);
   const lines = [`【${trip.name}代購 ${shortDate(trip.startDate)}–${shortDate(trip.endDate)}】${s.person.name}`];
   for (const it of s.items) {
-    if (it.done && it.price != null) lines.push(`✓ ${it.name} ×${it.qty}　${priceLabel(it, trip)}`);
+    if (it.done && it.unitPrice != null) lines.push(`✓ ${it.name}　${unitLabel(it, trip)} ＝ ${totalLabel(it, trip)}`);
     else lines.push(`✗ ${it.name} ×${it.qty}（沒買到）`);
   }
   const parts: string[] = [];
   if (s.localTotal > 0 && trip.currency !== 'TWD') parts.push(`${c.symbol}${fmt(s.localTotal, 2)} × 匯率 ${trip.rate}`);
   if (s.twdDirect > 0) parts.push(`台幣計價 NT$ ${fmt(s.twdDirect)}`);
   lines.push(`小計：NT$ ${fmt(s.twdTotal)}${parts.length ? '（' + parts.join(' ＋ ') + '）' : ''}`);
+  if (s.payment) lines.push(s.due === 0 ? '已付清' : `已付 NT$ ${fmt(s.payment.amount)}，${dueLabel(s.due)}`);
   return lines.join('\n');
-}
-
-// ---------- 備份 ----------
-
-interface BackupFile {
-  app: 'daigou-helper';
-  version: 1;
-  exportedAt: string;
-  trips: Trip[];
-  people: Person[];
-  items: Item[];
-  images: { id: number; data: string }[];
-}
-
-function blobToDataUrl(b: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(b);
-  });
-}
-
-async function dataUrlToBlob(d: string): Promise<Blob> {
-  const res = await fetch(d);
-  return await res.blob();
-}
-
-export async function exportBackup(): Promise<'shared' | 'downloaded' | 'cancelled'> {
-  const [trips, people, items, images] = await Promise.all([
-    db.trips.toArray(),
-    db.people.toArray(),
-    db.items.toArray(),
-    db.images.toArray()
-  ]);
-  const data: BackupFile = {
-    app: 'daigou-helper',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    trips,
-    people,
-    items,
-    images: await Promise.all(images.map(async (im) => ({ id: im.id, data: await blobToDataUrl(im.blob) })))
-  };
-  const name = `代購小幫手備份-${todayStr()}.json`;
-  const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: name });
-      return 'shared';
-    } catch (e) {
-      if ((e as DOMException)?.name === 'AbortError') return 'cancelled';
-    }
-  }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return 'downloaded';
-}
-
-export async function importBackup(file: File): Promise<{ trips: number; items: number }> {
-  const text = await file.text();
-  let data: BackupFile;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new Error('這不是有效的備份檔');
-  }
-  if (data?.app !== 'daigou-helper' || !Array.isArray(data.trips)) throw new Error('這不是代購小幫手的備份檔');
-  const images = await Promise.all((data.images ?? []).map(async (im) => ({ id: im.id, blob: await dataUrlToBlob(im.data) })));
-  await db.transaction('rw', [db.trips, db.people, db.items, db.images], async () => {
-    await Promise.all([db.trips.clear(), db.people.clear(), db.items.clear(), db.images.clear()]);
-    await db.trips.bulkPut(data.trips);
-    await db.people.bulkPut(data.people ?? []);
-    await db.items.bulkPut(data.items ?? []);
-    await db.images.bulkPut(images);
-  });
-  return { trips: data.trips.length, items: (data.items ?? []).length };
 }

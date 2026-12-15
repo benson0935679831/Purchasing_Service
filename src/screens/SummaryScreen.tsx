@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db';
-import { currencyOf, dateRange, fmt, parseAmount, personText, priceLabel, shareText, summarize } from '../utils';
+import { db, setPayment } from '../db';
+import { currencyOf, dateRange, dateTime, dueLabel, fmt, parseAmount, personText, shareText, summarize, todayStr, totalLabel, unitLabel } from '../utils';
 import { Icon, Sheet, TopBar, tintFor, useToast } from '../components/ui';
 
 export function SummaryScreen({ tripId }: { tripId: number }) {
@@ -18,6 +18,17 @@ export function SummaryScreen({ tripId }: { tripId: number }) {
   const sums = summarize(trip, items, people);
   const grandTwd = sums.reduce((a, s) => a + s.twdTotal, 0);
   const grandLocal = sums.reduce((a, s) => a + s.localTotal, 0);
+
+  const received = sums.reduce((a, s) => a + (s.payment?.amount ?? 0), 0);
+  const outstanding = sums.reduce((a, s) => a + Math.max(0, s.due), 0);
+
+  const markPaid = async (personId: number, amount: number) => {
+    // 旅程還沒結束又有未買的項目時，之後可能還要收錢，先不自動結算
+    const mayBuyMore = trip.endDate >= todayStr() && items.some((i) => !i.done);
+    const allPaid = !mayBuyMore && sums.every((s) => s.person.id === personId || s.due <= 0);
+    await setPayment(trip.id, personId, { amount, paidAt: Date.now() }, allPaid || undefined);
+    if (allPaid && !trip.settled) toast('大家都付清了，已標記為「已結算」');
+  };
 
   const sharePerson = async (idx: number) => {
     const r = await shareText(personText(trip, sums[idx]), `${sums[idx].person.name}的代購清單`);
@@ -61,6 +72,12 @@ export function SummaryScreen({ tripId }: { tripId: number }) {
               </span>
             ) : null}
           </div>
+          {grandTwd > 0 || received > 0 ? (
+            <div className="row between t14">
+              <span>已收 NT$ {fmt(received)}</span>
+              <span>未收 NT$ {fmt(outstanding)}</span>
+            </div>
+          ) : null}
           {trip.currency !== 'TWD' ? (
             <div className="row between hero-foot">
               <span className="t13 hero-muted">
@@ -108,15 +125,16 @@ export function SummaryScreen({ tripId }: { tripId: number }) {
               </div>
               <div className="stack6">
                 {s.items.map((it) =>
-                  it.done && it.price != null ? (
+                  it.done && it.unitPrice != null ? (
                     <div key={it.id} className="line">
                       <span className="accent">
                         <Icon name="check" size={14} stroke={2.6} />
                       </span>
                       <span className="grow minw0">
-                        {it.name} ×{it.qty}
+                        {it.name}
+                        <span className="t12 muted block">{unitLabel(it, trip)}</span>
                       </span>
-                      <span className="w500">{priceLabel(it, trip)}</span>
+                      <span className="w500">{totalLabel(it, trip)}</span>
                     </div>
                   ) : (
                     <div key={it.id} className="line muted">
@@ -148,6 +166,28 @@ export function SummaryScreen({ tripId }: { tripId: number }) {
                   <span className="t14 muted">尚無金額</span>
                 )}
               </div>
+              {s.twdTotal > 0 || s.payment ? (
+                <label className="switch-row">
+                  <input
+                    type="checkbox"
+                    checked={s.payment != null}
+                    aria-label={`${s.person.name}已付款`}
+                    onChange={(e) => (e.target.checked ? markPaid(s.person.id, s.twdTotal) : setPayment(trip.id, s.person.id, null, false))}
+                  />
+                  <span className={'grow' + (s.payment ? ' w500' : '')}>已付款</span>
+                  {s.payment ? <span className="t12 muted">{dateTime(s.payment.paidAt)}</span> : null}
+                </label>
+              ) : null}
+              {s.payment && s.due !== 0 ? (
+                <div className="confirm-box">
+                  <p className="t13">
+                    已付 NT$ {fmt(s.payment.amount)}，之後金額有變動，{dueLabel(s.due)}
+                  </p>
+                  <button className="btn btn-ghost" onClick={() => markPaid(s.person.id, s.twdTotal)}>
+                    差額已結清
+                  </button>
+                </div>
+              ) : null}
             </div>
           );
         })}

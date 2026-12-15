@@ -14,7 +14,7 @@ export function PriceSheet({ item, trip, person, onClose }: { item: Item | null;
   useEffect(() => {
     if (!item) return;
     setCur(trip.currency === 'TWD' ? 'TWD' : item.done ? item.priceCurrency : 'LOCAL');
-    setValue(item.done && item.price != null ? String(item.price) : '');
+    setValue(item.done && item.unitPrice != null ? String(Number(item.unitPrice.toFixed(4))) : '');
     const t = window.setTimeout(() => inputRef.current?.focus(), 80);
     return () => window.clearTimeout(t);
   }, [item, trip.currency]);
@@ -22,25 +22,26 @@ export function PriceSheet({ item, trip, person, onClose }: { item: Item | null;
   if (!item) return null;
   const v = parseAmount(value);
   const symbol = cur === 'TWD' ? 'NT$' : local.symbol;
+  const total = v > 0 ? v * item.qty : 0;
   let hint = '直接以台幣記錄';
   if (cur === 'LOCAL' && trip.currency !== 'TWD') {
-    hint = v > 0 ? `≈ NT$ ${fmt(v * trip.rate)}（匯率 1 ${trip.currency} = ${trip.rate} TWD）` : `匯率 1 ${trip.currency} = ${trip.rate} TWD，可在結算頁調整`;
+    hint = v > 0 ? `≈ NT$ ${fmt(total * trip.rate)}（匯率 1 ${trip.currency} = ${trip.rate} TWD）` : `匯率 1 ${trip.currency} = ${trip.rate} TWD，可在結算頁調整`;
   }
-  const overBudget = cur === 'LOCAL' && item.budget != null && v > item.budget;
+  const overBudget = cur === 'LOCAL' && item.budget != null && total > item.budget;
 
   const confirm = async () => {
     if (!(v > 0)) {
-      toast('請輸入實付金額');
+      toast('請輸入單價');
       inputRef.current?.focus();
       return;
     }
-    await db.items.update(item.id, { done: true, price: v, priceCurrency: cur, boughtAt: item.boughtAt ?? Date.now() });
+    await db.items.update(item.id, { done: true, unitPrice: v, priceCurrency: cur, boughtAt: item.boughtAt ?? Date.now() });
     toast(`已記錄：${item.name}`);
     onClose();
   };
 
   const unmark = async () => {
-    await db.items.update(item.id, { done: false, price: null, boughtAt: null });
+    await db.items.update(item.id, { done: false, unitPrice: null, boughtAt: null });
     toast('已改回未買');
     onClose();
   };
@@ -64,7 +65,7 @@ export function PriceSheet({ item, trip, person, onClose }: { item: Item | null;
         </div>
       ) : null}
       <div className="field">
-        <label htmlFor="paid-price">實付總金額（{item.qty} 件合計）</label>
+        <label htmlFor="paid-price">單價（一件的實付金額）</label>
         <div className="money-input">
           <span>{symbol}</span>
           <input
@@ -79,8 +80,14 @@ export function PriceSheet({ item, trip, person, onClose }: { item: Item | null;
             }}
           />
         </div>
+        <div className="row between baseline">
+          <span className="t14 muted">總價（單價 × {item.qty}）</span>
+          <span className="t16 w700">
+            {symbol} {fmt(total, cur === 'TWD' ? 0 : 2)}
+          </span>
+        </div>
         <p className={'hint' + (overBudget ? ' danger' : '')}>
-          {overBudget ? `超過預算上限 ${local.symbol}${fmt(item.budget ?? 0)}，記得先問一下對方 · ` : ''}
+          {overBudget ? `總價超過預算上限 ${local.symbol}${fmt(item.budget ?? 0)}，記得先問一下對方 · ` : ''}
           {hint}
         </p>
       </div>

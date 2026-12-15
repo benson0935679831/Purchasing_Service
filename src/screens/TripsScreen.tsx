@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type Item, type Trip } from '../db';
+import { setAutoBackup } from '../backup';
+import { getPref } from '../prefs';
 import { dateRange, daysUntil, fmt, itemTwd, todayStr } from '../utils';
-import { Icon, go, tintFor } from '../components/ui';
+import { Icon, go, tintFor, useToast } from '../components/ui';
+import { GuideSheet } from './GuideSheet';
 import { TripFormSheet } from './TripForm';
 
 interface TripStat {
@@ -33,10 +36,26 @@ function statusOf(trip: Trip): { label: string; tone: 'go' | 'now' | 'past' | 's
   return { label: '待結算', tone: 'past' };
 }
 
+// 每次開啟 App 只自動跳出一次，從其他頁回到首頁時不重複打擾
+let guideShown = false;
+
 export function TripsScreen() {
+  const toast = useToast();
   const trips = useLiveQuery(() => db.trips.orderBy('startDate').toArray(), []);
   const items = useLiveQuery(() => db.items.toArray(), []);
   const [formOpen, setFormOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() => !guideShown && getPref('guideHidden') !== '1');
+  const [askBackup, setAskBackup] = useState(() => getPref('autoBackup') == null);
+
+  useEffect(() => {
+    guideShown = true;
+  }, []);
+
+  const chooseBackup = (on: boolean) => {
+    void setAutoBackup(on);
+    setAskBackup(false);
+    toast(on ? '已啟用自動備份' : '未啟用，之後可在「設定與備份」開啟');
+  };
 
   if (!trips || !items) return <div className="screen" />;
 
@@ -53,6 +72,9 @@ export function TripsScreen() {
           <h1 className="home-title">我的行程</h1>
         </div>
         <div className="row gap8">
+          <button className="icon-btn" aria-label="使用說明" onClick={() => setGuideOpen(true)}>
+            <Icon name="help" />
+          </button>
           <button className="icon-btn" aria-label="設定與備份" onClick={() => go('settings')}>
             <Icon name="gear" />
           </button>
@@ -61,6 +83,21 @@ export function TripsScreen() {
           </button>
         </div>
       </div>
+
+      {askBackup ? (
+        <div className="card stack10" role="group" aria-label="是否啟用自動備份">
+          <p className="t15 w500">要啟用自動備份嗎？</p>
+          <p className="t13 muted">資料有改動時，自動在這支手機上另存一份，最多保留 5 天份，誤刪時可以還原。</p>
+          <div className="btn-row">
+            <button className="btn btn-ghost" onClick={() => chooseBackup(false)}>
+              暫時不要
+            </button>
+            <button className="btn btn-primary grow2" onClick={() => chooseBackup(true)}>
+              啟用
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {featured ? (
         <FeaturedTrip trip={featured} s={stats(featured, items)} />
@@ -106,6 +143,7 @@ export function TripsScreen() {
         <p>在聊天室長按朋友傳的商品圖片、複製，回到這裡新增代購時按「貼上剪貼簿」就能放進來。</p>
       </div>
 
+      {guideOpen ? <GuideSheet onClose={() => setGuideOpen(false)} /> : null}
       <TripFormSheet open={formOpen} onClose={() => setFormOpen(false)} />
     </div>
   );

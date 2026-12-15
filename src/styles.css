@@ -54,6 +54,7 @@ button:disabled { opacity: 0.5; }
 .muted { color: var(--muted); }
 .faint { color: var(--faint); display: inline-flex; }
 .accent { color: var(--accent); display: inline-flex; }
+.block { display: block; }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eyebrow { font-size: 13px; color: var(--muted); }
 .section-label { font-size: 15px; font-weight: 500; color: var(--muted); margin-top: 4px; }
@@ -148,6 +149,13 @@ button:disabled { opacity: 0.5; }
 .people-scroll::-webkit-scrollbar { display: none; }
 .list { padding: 4px 20px 110px; display: flex; flex-direction: column; gap: 10px; }
 .item-card { display: flex; align-items: center; gap: 12px; padding: 12px; }
+.swipe { position: relative; border-radius: 16px; overflow: hidden; }
+.swipe-content { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.swipe-content:not(.dragging) { transition: transform 0.2s ease; }
+.swipe-delete {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 96px; padding: 0 0 0 16px; border: none; background: var(--danger); color: #FFFFFF;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 13px; font-weight: 500; cursor: pointer;
+}
 .item-main { text-decoration: none; color: inherit; display: block; }
 .thumb { border-radius: 12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border: none; padding: 0; font-size: 20px; font-weight: 700; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -208,6 +216,13 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 .viewer { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,0.92); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .viewer-close { position: absolute; top: calc(12px + var(--safe-top)); right: 12px; width: 44px; height: 44px; border-radius: 22px; border: none; background: rgba(255,255,255,0.15); color: #FFFFFF; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+
+/* ---------- 使用說明 ---------- */
+.guide-art { width: 100%; height: auto; display: block; flex-shrink: 0; border-radius: 16px; background: var(--bg); }
+.guide-text { min-height: 74px; display: flex; flex-direction: column; gap: 6px; }
+.guide-dots { display: flex; justify-content: center; gap: 6px; }
+.guide-dots span { width: 7px; height: 7px; border-radius: 4px; background: var(--line); }
+.guide-dots span.on { width: 20px; background: var(--accent); }
 
 /* ---------- 結算 ---------- */
 .summary { padding: 8px 20px 24px; display: flex; flex-direction: column; gap: 12px; }
